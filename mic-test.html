@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>iPad 麥克風檢查</title>
+<style>
+body{font:18px/1.5 -apple-system,"PingFang TC",sans-serif;margin:0;padding:20px;background:#fff8ec;color:#2b2118}
+h1{font-size:26px;margin:0 0 12px}
+button{font:inherit;font-size:20px;padding:14px 18px;margin:6px 0;border-radius:12px;border:0;background:#ff9f43;color:#fff;width:100%;max-width:420px;display:block}
+.row{background:#fff;border-radius:12px;padding:12px 14px;margin:10px 0;box-shadow:0 1px 4px #0001}
+.ok{color:#1d7a35;font-weight:700}.bad{color:#c0263b;font-weight:700}
+#bar{height:16px;background:#eee;border-radius:8px;overflow:hidden;max-width:420px}#bar div{height:100%;width:0;background:#38b26b}
+small{color:#7c6a58;word-break:break-all}
+</style></head><body>
+<h1>🎤 iPad 麥克風檢查</h1>
+<p>依序按下面 4 個按鈕，最後把整個畫面截圖給老師／Claude。</p>
+<div class="row" id="r0">檢查中…</div>
+<button id="b1">① 播放聲音（應聽到 "Hello, art"）</button><div class="row" id="r1">尚未測試</div>
+<button id="b2">② 測試麥克風（對著 iPad 說話）</button><div id="bar"><div></div></div><div class="row" id="r2">尚未測試</div>
+<button id="b3">③ 測試語音辨識（按下後唸 "apple"）</button><div class="row" id="r3">尚未測試</div>
+<button id="b4">④ 停止麥克風</button>
+<div class="row"><small id="ua"></small></div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const ok=t=>`<span class="ok">✅ ${t}</span>`, bad=t=>`<span class="bad">❌ ${t}</span>`;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const inApp=/Line\/|FBAN|FBAV|Instagram|GSA\/|Classroom|wv\)/i.test(navigator.userAgent);
+$('r0').innerHTML=[
+ location.protocol==='https:'?ok('https 網址'):bad('不是 https 網址：'+location.protocol),
+ SR?ok('瀏覽器有語音辨識功能'):bad('瀏覽器沒有語音辨識功能'),
+ navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?ok('可以要求麥克風'):bad('不能要求麥克風'),
+ window.speechSynthesis?ok('有朗讀功能'):bad('沒有朗讀功能'),
+ inApp?bad('看起來是在 App 內建的瀏覽器開啟（LINE／Google 等），請改用 Safari 開啟'):ok('不是 App 內建瀏覽器')
+].join('<br>');
+$('ua').textContent=navigator.userAgent;
+$('b1').onclick=()=>{
+ if(!window.speechSynthesis){$('r1').innerHTML=bad('沒有朗讀功能');return;}
+ speechSynthesis.cancel();
+ const u=new SpeechSynthesisUtterance('Hello, art');u.lang='en-US';u.rate=.9;
+ let started=false;u.onstart=()=>{started=true;$('r1').innerHTML=ok('開始播放了。如果沒聽到，請檢查 iPad 音量、側邊靜音鍵、是否接了藍牙耳機');};
+ u.onerror=e=>$('r1').innerHTML=bad('播放錯誤：'+e.error);
+ speechSynthesis.speak(u);
+ setTimeout(()=>{if(!started)$('r1').innerHTML=bad('3 秒內沒有開始播放');},3000);
+};
+let stream=null,ctx=null,timer=null,maxLv=0;
+$('b2').onclick=async()=>{
+ $('r2').textContent='請允許麥克風，然後說話…';
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+ catch(e){$('r2').innerHTML=bad('麥克風被拒絕：'+e.name+'。請到 設定→Safari→麥克風 選「允許」');return;}
+ ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+ if(ctx.state==='suspended')await ctx.resume();
+ const an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(stream).connect(an);
+ const buf=new Uint8Array(512);maxLv=0;clearInterval(timer);
+ timer=setInterval(()=>{an.getByteTimeDomainData(buf);let s=0;for(const v of buf)s+=(v-128)**2;const r=Math.sqrt(s/512);
+  maxLv=Math.max(maxLv,r);document.querySelector('#bar div').style.width=Math.min(100,r*4)+'%';
+  $('r2').innerHTML=maxLv>7?ok('有收到聲音（最大音量 '+maxLv.toFixed(0)+'）'):'收音中…請大聲說話（目前最大 '+maxLv.toFixed(0)+'）';},80);
+};
+$('b4').onclick=()=>{clearInterval(timer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;document.querySelector('#bar div').style.width='0';};
+$('b3').onclick=()=>{
+ $('b4').onclick();
+ if(!SR){$('r3').innerHTML=bad('沒有語音辨識功能');return;}
+ const rec=new SR();rec.lang='en-US';rec.interimResults=true;rec.continuous=false;
+ const log=[];const show=()=>$('r3').innerHTML=log.join('<br>');
+ log.push('開始聽…請唸 apple');show();
+ rec.onstart=()=>{log.push('▶ 辨識已啟動');show();};
+ rec.onaudiostart=()=>{log.push('▶ 有開始收音');show();};
+ rec.onspeechstart=()=>{log.push('▶ 偵測到說話');show();};
+ rec.onresult=e=>{const r=e.results[e.results.length-1];log.push((r.isFinal?ok('最後結果：'):'聽到中：')+r[0].transcript);show();};
+ rec.onerror=e=>{log.push(bad('錯誤：'+e.error));show();};
+ rec.onend=()=>{log.push('■ 辨識結束');show();};
+ try{rec.start();}catch(e){log.push(bad('無法啟動：'+e.message));show();}
+ setTimeout(()=>{try{rec.stop();}catch(e){}},8000);
+};
+}
+</script></body></html>
